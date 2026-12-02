@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101014" />
+    <meta
+      name="description"
+      content="Bring a question to Verdict Arcade. Hear both sides, enter evidence, and follow a jury of AI agents to a verdict."
+    />
+    <title>Verdict Arcade — The Courtroom</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/gavel.svg" />
+    <link
+      rel="preload"
+      href="/fonts/Inter-BlackItalic.otf"
+      as="font"
+      type="font/otf"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <svg
+      class="symbol-library"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <symbol id="i-arena" viewBox="0 0 24 24">
+          <path
+            d="M3 16 8 11l-3-3 1-4 4 1 4 4m7 7-5-5 3-3-1-4-4 1L5 15m10-4 4 4m-3 1 3 3m-3-1 3-3m-11 1-3 3m0-4 3 3"
+          />
+        </symbol>
+        <symbol id="i-archive" viewBox="0 0 24 24">
+          <path d="M4 9h16v11H4zm-1-5h18v5H3zm6 9h6" />
+        </symbol>
+        <symbol id="i-help" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2-2.5 4M12 16.8h.01" />
+        </symbol>
+        <symbol id="i-sound" viewBox="0 0 24 24">
+          <path d="M4 10h4l5-4v12l-5-4H4z" />
+          <path class="muted-mark" d="m17 10 4 4m0-4-4 4" />
+          <path class="sound-waves" d="M16.5 9q3 3 0 6M19 6.5q5.5 5.5 0 11" />
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24">
+          <path d="M12 5v14M5 12h14" />
+        </symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24">
+          <path d="M4 12h15m-6-6 6 6-6 6" />
+        </symbol>
+        <symbol id="i-back" viewBox="0 0 24 24">
+          <path d="M20 12H5m6-6-6 6 6 6" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24">
+          <path d="m9 6 6 6-6 6" />
+        </symbol>
+        <symbol id="i-play" viewBox="0 0 24 24">
+          <path d="m7 4 13 8-13 8z" />
+        </symbol>
+        <symbol id="i-bolt" viewBox="0 0 24 24">
+          <path
+            d="M13 1 2 14h8l-1 9 13-15h-9z"
+            fill="currentColor"
+            stroke="none"
+          />
+        </symbol>
+        <symbol id="i-people" viewBox="0 0 24 24">
+          <circle cx="10" cy="7.5" r="3.5" />
+          <path
+            d="M3 20v-1a7 7 0 0 1 14 0v1m-2-16a3.5 3.5 0 0 1 0 7m3 2a6 6 0 0 1 4 6"
+          />
+        </symbol>
+        <symbol id="i-evidence" viewBox="0 0 24 24">
+          <path d="M4 4h16v13h-9l-5 4v-4H4zM8 9h8m-8 4h5" />
+        </symbol>
+        <symbol id="i-controller" viewBox="0 0 24 24">
+          <path
+            d="M7 6h10c2 0 3.1 1.3 3.7 4L22 17c.4 2.4-1.5 3.5-3.3 2l-4-3h-5.4l-4 3c-1.8 1.5-3.7.4-3.3-2l1.3-7C3.9 7.3 5 6 7 6Z"
+          />
+          <path d="M7.8 9v5M5.3 11.5h5m5-.5h.01m3 2h.01" />
+        </symbol>
+        <symbol id="i-gavel" viewBox="0 0 24 24">
+          <path
+            d="m10 4 2-2 8 8-2 2zm-1 2 7 7-4 4-7-7zm-6 5 8 8-2 2-8-8zm12 3 7 7"
+          />
+        </symbol>
+        <symbol id="i-chip" viewBox="0 0 24 24">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+          <path
+            d="M9 2v4m6-4v4m-6 12v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4m-11-6h2v2h-2z"
+          />
+        </symbol>
+        <symbol id="i-file" viewBox="0 0 24 24">
+          <path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 5h6m-6 4h4" />
+        </symbol>
+      </defs>
+    </svg>
+    <a href="#hearing" class="skip-link">Skip to hearing</a>
+    <header class="topbar">
+      <div class="topbar-inner wrap">
+        <a class="brand" href="#top" aria-label="Verdict Arcade home">
+          <span class="brand-mark"
+            ><img src="/assets/gavel.svg" alt="" width="35" height="35"
+          /></span>
+          <span>VERDICT<span class="brand-accent">ARCADE</span></span>
+        </a>
+        <nav class="primary-nav" aria-label="Main navigation">
+          <button
+            class="nav-link current"
+            type="button"
+            data-action="courtroom"
+            aria-current="page"
+          >
+            <svg class="ico"><use href="#i-arena" /></svg>Courtroom
+          </button>
+          <button class="nav-link" type="button" data-action="archive">
+            <svg class="ico"><use href="#i-archive" /></svg>Case archive
+          </button>
+          <button class="nav-link" type="button" data-action="help">
+            <svg class="ico"><use href="#i-help" /></svg>How to play
+          </button>
+        </nav>
+        <div class="header-tools">
+          <button
+            class="icon-btn sound-btn"
+            type="button"
+            data-action="sound"
+            aria-label="Enable courtroom sound"
+            aria-pressed="false"
+            title="Toggle courtroom sound"
+          >
+            <svg class="ico"><use href="#i-sound" /></svg>
+          </button>
+          <span class="header-divider" aria-hidden="true"></span>
+          <button
+            class="yellow-btn new-btn"
+            type="button"
+            data-action="new-case"
+          >
+            <svg class="ico"><use href="#i-plus" /></svg>New case
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="top" class="wrap">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-illustration" aria-hidden="true">
+          <img
+            class="hero-art"
+            src="/assets/hero.webp"
+            alt=""
+            fetchpriority="high"
+            width="864"
+            height="448"
+          />
+          <span class="versus">VS<span>.</span></span>
+          <div class="game-tag tag-a"><b>P1</b><span>NOVA VALE</span></div>
+          <div class="game-tag tag-b"><span>REX CROSS</span><b>P2</b></div>
+        </div>
+        <div class="hero-copy">
+          <div class="hero-eyebrow">
+            <svg class="ico"><use href="#i-bolt" /></svg>AI DEBATE SIMULATOR
+          </div>
+          <h1 id="hero-title">COURT IS<br /><em>IN SESSION.</em></h1>
+          <p>
+            Put your question on trial. Two lawyers debate, the jury votes, and
+            the judge delivers a verdict.
+          </p>
+          <div class="hero-actions">
+            <button
+              class="yellow-btn start-btn"
+              type="button"
+              data-action="new-case"
+            >
+              <svg class="ico"><use href="#i-gavel" /></svg>Start a case<svg
+                class="ico action-arrow"
+              >
+                <use href="#i-arrow" />
+              </svg>
+            </button>
+            <button class="demo-btn" type="button" data-action="demo">
+              <svg class="ico"><use href="#i-play" /></svg>Watch demo
+            </button>
+          </div>
+        </div>
+      </section>
+      <div class="workspace">
+        <section class="floor" id="hearing" aria-labelledby="floor-title">
+          <div class="section-head">
+            <h2 id="floor-title">
+              <span class="section-icon purple"
+                ><svg class="ico"><use href="#i-arena" /></svg></span
+              >Courtroom floor
+            </h2>
+            <span class="status-pill"
+              ><i></i><span data-field="case-status">Demo session</span></span
+            >
+          </div>
+          <div class="hearing-box panel">
+            <div class="case-head">
+              <div class="case-meta">
+                <span class="case-id"
+                  ><svg class="ico"><use href="#i-file" /></svg>CASE #<span
+                    data-field="case-number"
+                    >001</span
+                  ></span
+                ><span class="meta-slash">/</span
+                ><span data-field="case-mode">Demo case</span>
+              </div>
+              <h3 data-field="case-title">
+                Should we use TypeScript for our next project?
+              </h3>
+            </div>
+            <div class="rounds" role="group" aria-label="Hearing rounds">
+              <button
+                type="button"
+                data-round="0"
+                class="is-active"
+                aria-current="step"
+              >
+                <b>01</b><span>Opening</span>
+              </button>
+              <i aria-hidden="true"></i>
+              <button type="button" data-round="1">
+                <b>02</b><span>Rebuttal</span>
+              </button>
+              <i aria-hidden="true"></i>
+              <button type="button" data-round="2">
+                <b>03</b><span>Verdict</span>
+              </button>
+            </div>
+            <div class="arena-interior">
+              <div class="round-heading">
+                <span class="small-label"
+                  >ROUND <span data-field="round-number">01</span></span
+                ><span class="hairline"></span
+                ><span class="round-title" data-field="round-title"
+                  >Opening Statements</span
+                >
+              </div>
+              <div class="arguments" data-panel="arguments">
+                <article class="argument defense">
+                  <div class="card-stripe" aria-hidden="true"></div>
+                  <header class="lawyer">
+                    <img
+                      src="/assets/advocate-a.webp"
+                      width="51"
+                      height="51"
+                      alt=""
+                    />
+                    <div>
+                      <div class="role-label">DEFENSE</div>
+                      <h4>Nova Vale</h4>
+                    </div>
+                    <span class="corner-signal" aria-hidden="true"></span>
+                  </header>
+                  <h5 data-field="a-title">Catch mistakes before they ship.</h5>
+                  <p data-field="a-text">
+                    Types give the team a shared contract and catch mismatched
+                    data before it reaches a user.
+                  </p>
+                </article>
+                <article class="argument opposition">
+                  <div class="card-stripe" aria-hidden="true"></div>
+                  <header class="lawyer">
+                    <img
+                      src="/assets/advocate-b.webp"
+                      width="51"
+                      height="51"
+                      alt=""
+                    />
+                    <div>
+                      <div class="role-label">OPPOSITION</div>
+                      <h4>Rex Cross</h4>
+                    </div>
+                    <span class="corner-signal" aria-hidden="true"></span>
+                  </header>
+                  <h5 data-field="b-title">Prove the payoff first.</h5>
+                  <p data-field="b-text">
+                    For a short experiment, the setup and learning curve can
+                    cost more time than the checks save.
+                  </p>
+                </article>
+              </div>
+              <div data-panel="verdict" hidden></div>
+              <div class="floor-controls">
+                <button type="button" data-action="input" class="input-btn">
+                  <svg class="ico"><use href="#i-evidence" /></svg>Add your
+                  input
+                </button>
+                <div class="round-navigation">
+                  <button
+                    type="button"
+                    data-action="prev-round"
+                    class="back-btn"
+                    aria-label="Previous round"
+                  >
+                    <svg class="ico"><use href="#i-back" /></svg></button
+                  ><button
+                    type="button"
+                    data-action="next-round"
+                    class="next-btn"
+                  >
+                    <span data-field="next-label">Next round</span
+                    ><svg class="ico"><use href="#i-arrow" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <aside class="bench" aria-labelledby="bench-title">
+          <div class="section-head">
+            <h2 id="bench-title">
+              <span class="section-icon gold"
+                ><svg class="ico"><use href="#i-people" /></svg></span
+              >The bench
+            </h2>
+          </div>
+          <div class="bench-box panel">
+            <div class="bench-judge">
+              <div class="judge-frame">
+                <img src="/assets/judge.webp" width="58" height="58" alt="" />
+              </div>
+              <div>
+                <div class="role-label">CHIEF JUSTICE</div>
+                <h3>Justice Akira</h3>
+                <div class="judge-duty">Presiding judge</div>
+              </div>
+              <svg class="ico bench-gavel" aria-hidden="true">
+                <use href="#i-gavel" />
+              </svg>
+            </div>
+            <div class="jury-section">
+              <div class="jury-head">
+                <span class="small-label">JURY PANEL</span
+                ><span class="jury-count">3 seats</span>
+              </div>
+              <div class="jury-roster">
+                <div class="juror">
+                  <img
+                    src="/assets/juror-sora.webp"
+                    width="57"
+                    height="57"
+                    alt=""
+                  /><strong>Sora</strong><small>Evidence</small>
+                </div>
+                <div class="juror">
+                  <img
+                    src="/assets/juror-kai.webp"
+                    width="57"
+                    height="57"
+                    alt=""
+                  /><strong>Kai</strong><small>Feasibility</small>
+                </div>
+                <div class="juror">
+                  <img
+                    src="/assets/juror-mika.webp"
+                    width="57"
+                    height="57"
+                    alt=""
+                  /><strong>Mika</strong><small>Impact</small>
+                </div>
+              </div>
+              <button type="button" class="bench-status" data-action="jurors">
+                <span class="bench-status-text"
+                  ><span class="pixel-ellipsis" aria-hidden="true"
+                    ><i></i><i></i><i></i></span
+                  ><span data-field="bench-status"
+                    >Jurors standing by</span
+                  ></span
+                ><svg class="ico"><use href="#i-chevron" /></svg>
+              </button>
+            </div>
+          </div>
+          <button class="connection panel" type="button" data-action="settings">
+            <span class="connection-icon"
+              ><svg class="ico"><use href="#i-chip" /></svg></span
+            ><span class="connection-copy"
+              ><strong>Model settings</strong
+              ><small data-field="engine">Local demo</small></span
+            ><svg class="ico connection-chevron"><use href="#i-chevron" /></svg>
+          </button>
+        </aside>
+      </div>
+    </main>
+    <footer class="footer wrap">
+      <span class="footer-brand"
+        ><img src="/assets/gavel.svg" width="20" height="20" alt="" />Verdict
+        Arcade</span
+      ><button type="button" data-action="help">
+        Courtroom guide<svg class="ico"><use href="#i-chevron" /></svg>
+      </button>
+    </footer>
+    <dialog id="arcade-dialog" class="arcade-dialog"></dialog>
+  </body>
+</html>
