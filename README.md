@@ -67,6 +67,8 @@ The lawyers generate their openings in parallel. Each lawyer then sees both open
 
 A full hearing uses eight inference calls over four stages. Entering evidence reconsiders the case with the new material and generates a fresh hearing. An interrupted provider response displays an error and keeps the draft available for a manual retry.
 
+The court asks for short statements in plain text. It can join a list of sentences or text blocks and keep a complete statement up to 4,000 characters. These adjustments run locally in the server code and make no extra provider calls. Each juror must still cast a single vote for defense or opposition.
+
 ## Edit the prototype
 
 | File | Purpose |

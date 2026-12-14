@@ -533,24 +533,87 @@ SYSTEM = (
 )
 
 
+# Prompt targets keep speeches brief. Hard limits allow some extra room so the
+# jury receives the complete statement even when a model runs long.
+MAX_FIELD_CHARS = {"position": 240, "title": 270, "text": 4000, "reason": 2000, "nextStep": 1500, "vote": 20}
+
+
+def response_instructions(instruction, targets):
+    shape = {name: f"up to {size} characters" for name, size in targets.items()}
+    if "vote" in shape:
+        shape["vote"] = "defense or opposition"
+    return (f"{SYSTEM} {instruction} Use exactly this JSON structure. Replace each description with a nonempty "
+            f"string. Keep multiple sentences together in one string. Never use arrays or nested objects. {json.dumps(shape)}")
+
+
+def statement_value(parsed, fields):
+    if "text" in parsed:
+        return parsed["text"]
+    # Only use an unambiguous alternative for the current stage. Never use
+    # reasoning or other metadata as a public speech.
+    if "nextStep" in fields:
+        aliases = ("ruling", "summary")
+    elif "position" in fields:
+        aliases = ("opening", "openingStatement", "opening_statement", "argument")
+    else:
+        aliases = ("rebuttal", "reply", "argument")
+    names = aliases + ("statement", "body", "content", "sentences")
+    candidates = [parsed[key] for key in names if key in parsed]
+    if "sentence1" in parsed and "sentence2" in parsed:
+        candidates.append([parsed["sentence1"], parsed["sentence2"]])
+    if len(candidates) > 1:
+        raise ProviderError("The model returned multiple possible statements. Retry the hearing or choose another model.")
+    return candidates[0] if candidates else None
+
+
+def public_prose(value):
+    """Join sentence lists and text blocks without stringifying other data."""
+    if isinstance(value, dict) and set(value) == {"sentence1", "sentence2"}:
+        value = [value["sentence1"], value["sentence2"]]
+    if isinstance(value, dict) and set(value) == {"sentences"}:
+        value = value["sentences"]
+    parts = []
+    for part in value if isinstance(value, list) else [value]:
+        if isinstance(part, dict) and part.get("type", "text") in ("text", "output_text"):
+            part = part.get("text")
+        if not isinstance(part, str):
+            return None
+        part = part.strip()
+        if part:
+            parts.append(part)
+    return " ".join(parts)
+
+
 def parse_fields(value, field_limits):
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not value.strip():
         raise ProviderError("A court member returned an empty response. Retry the hearing or choose another model.")
     value = value.strip()
     if value.startswith("```") and value.endswith("```"):
         value = re.sub(r"^```(?:json)?\s*", "", value, flags=re.I)[:-3].strip()
     try:
         parsed = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ProviderError("A court member returned an unreadable ballot or statement. Retry or choose another model.")
     if not isinstance(parsed, dict):
         raise ProviderError("A court member returned an invalid statement.")
     fields = {}
     for name, limit in field_limits.items():
-        item = parsed.get(name)
-        if not isinstance(item, str) or not item.strip() or len(item) > limit or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", item):
-            raise ProviderError(f"A court member returned an invalid {name} field. Retry or choose another model.")
-        fields[name] = item.strip()
+        item = statement_value(parsed, field_limits) if name == "text" else parsed.get(name)
+        if name == "nextStep" and name not in parsed:
+            item = parsed.get("next_step")
+        label = {"text": "statement", "nextStep": "next step"}.get(name, name)
+        if item is None:
+            raise ProviderError(f"The model omitted its {label}. Retry the hearing or choose another model.")
+        if name in ("text", "reason", "nextStep"):
+            item = public_prose(item)
+        if not isinstance(item, str) or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", item):
+            raise ProviderError(f"The model returned an unreadable {label}. Retry the hearing or choose another model.")
+        item = item.strip()
+        if not item:
+            raise ProviderError(f"The model returned an empty {label}. Retry the hearing or choose another model.")
+        if len(item) > limit:
+            raise ProviderError(f"The model’s {label} exceeded {limit} characters. Retry the hearing or choose another model.")
+        fields[name] = item
     return fields
 
 
@@ -558,7 +621,7 @@ def complete(gateway, key, model, protocol, instruction, material, fields, deadl
     remaining = deadline - time.monotonic()
     if remaining < 1:
         raise ProviderError("This hearing reached its time limit. Try a faster model.", 503)
-    system = SYSTEM + " " + instruction
+    system = response_instructions(instruction, fields)
     content = json.dumps(material, ensure_ascii=False)
     if protocol == "messages":
         payload = {"model": model, "system": system, "max_tokens": 1350, "messages": [{"role": "user", "content": content}]}
@@ -582,7 +645,7 @@ def complete(gateway, key, model, protocol, instruction, material, fields, deadl
             result = data["choices"][0]["message"]["content"]
         except (IndexError, TypeError, KeyError):
             result = None
-    return parse_fields(result, fields)
+    return parse_fields(result, {name: MAX_FIELD_CHARS[name] for name in fields})
 
 
 def live_hearing(record, connection, emit=None, expected=None):
