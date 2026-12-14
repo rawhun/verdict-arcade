@@ -53,6 +53,8 @@ class CourtHandler(BaseHTTPRequestHandler):
         self.reply(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def local_request(self, mutation=False):
+        self.settings = self.server.connection_settings
+        self.hearing_slot = self.server.hearing_slot
         port = self.server.server_port
         authorities = {f"{host}:{port}" for host in ("localhost", "127.0.0.1", "[::1]")}
         if port == 80:
@@ -84,7 +86,7 @@ class CourtHandler(BaseHTTPRequestHandler):
 
     def get_result(self, path):
         if path == "/api/status":
-            self.json_reply(self.server.connection_settings.status())
+            self.json_reply(self.settings.status())
             return
         if path.startswith("/api/"):
             raise ProviderError("This API route does not exist.", 404)
@@ -123,10 +125,10 @@ class CourtHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             return
         except Exception:
-            emit({"type": "error", "error": "The local court could not complete this hearing."})
+            emit({"type": "error", "error": "The court could not complete this hearing."})
 
     def post_result(self, path, body):
-        settings = self.server.connection_settings
+        settings = self.settings
         if path == "/api/connection":
             self.json_reply(settings.configure(body))
             return
@@ -146,7 +148,7 @@ class CourtHandler(BaseHTTPRequestHandler):
         elif mode in ("agentrouter", "provider"):
             expected = panel_expectations(body)
             expected["mode"] = mode
-            if not self.server.hearing_slot.acquire(blocking=False):
+            if not self.hearing_slot.acquire(blocking=False):
                 raise ProviderError("A live hearing is in progress. Try again after it concludes.", 429)
             try:
                 if "application/x-ndjson" in self.headers.get("Accept", "").lower():
@@ -154,7 +156,7 @@ class CourtHandler(BaseHTTPRequestHandler):
                     return
                 result = live_hearing(record, settings, expected=expected)
             finally:
-                self.server.hearing_slot.release()
+                self.hearing_slot.release()
         else:
             raise BadCase("Choose a supported hearing mode.")
         self.json_reply(result)
@@ -168,7 +170,7 @@ class CourtHandler(BaseHTTPRequestHandler):
             elif self.command == "POST":
                 self.post_result(path, self.read_body())
             elif self.command == "DELETE" and path == "/api/connection":
-                self.json_reply(self.server.connection_settings.reset())
+                self.json_reply(self.settings.reset())
             else:
                 raise ProviderError("This API route does not exist.", 404)
         except BadCase as error:
@@ -178,7 +180,7 @@ class CourtHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.close_connection = True
         except Exception:
-            self.json_reply({"error": "The local court could not complete this request."}, 500)
+            self.json_reply({"error": "The court could not complete this request."}, 500)
 
     do_GET = do_HEAD = do_POST = do_DELETE = dispatch
 

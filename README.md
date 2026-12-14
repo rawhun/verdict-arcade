@@ -26,14 +26,14 @@ Open [Verdict Arcade](http://localhost:8765/). Use Ctrl-C in the server terminal
 ## Connect a model provider
 
 1. Choose **Start a case**. Enter the provider’s API base URL. For example, a local OpenAI-compatible server might use `http://127.0.0.1:1234/v1`. Include any provider-specific path prefix. For a hosted service, use its HTTPS API address from its developer dashboard.
-2. Choose authentication. For key-based access, enter a key issued by the same provider. The local server holds it in memory for this session.
+2. Choose authentication. For key-based access, enter a key issued by the same provider. The local server holds it in memory for this session. See the Vercel section below for hosted key storage.
 3. Enter your question and start the hearing. The court fetches the model catalog and suggests a panel for the two lawyers, three jurors and chief justice. You can also connect first and review or change the assignments before you file.
 
 | Authentication | What the provider receives |
 | --- | --- |
 | Bearer token | An `Authorization: Bearer …` header. Choose this when the provider’s examples use Bearer authentication. |
 | Static API-key header | Your key in the named header, such as `x-api-key` or `api-key`. Use the header name in your provider’s documentation. |
-| IP allowlist | The request comes from this computer’s existing network connection, without a credential header. Add its fixed outbound IP to the provider’s allowlist. For a provider requiring both an allowlist and a token, configure the allowlist there and choose Bearer or static-key authentication here. |
+| IP allowlist | Requests use the server’s outbound IP without a credential header. On localhost, allow your network’s IP. On Vercel, use the deployment’s static outbound addresses if configured. If your provider also requires a key, allow the addresses there and select a key-based method here. |
 
 Model discovery requires a compatible `/models` endpoint. The app can talk to compatible Chat Completions, Responses and Messages endpoints. Some services expose only a proprietary API or website, which requires a compatible gateway before it can be connected. The AgentRouter preset includes its [token console](https://agentrouter.org/console/token). Other providers issue keys through their own developer dashboards.
 
@@ -42,6 +42,24 @@ Free-only mode uses the provider’s reported pricing. When the catalog contains
 Automatic assignment considers the roles, model family, size and diversity among eligible text models. A single suitable model can serve multiple seats in separate calls. **Model settings** lets you change the connection or override the suggested assignments.
 
 Existing AgentRouter setups can use `AGENTROUTER_API_KEY` in the server environment. For keys issued by the enterprise gateway, use `AGENTROUTER_BASE_URL=https://co.agentrouter.org`. The local demo and browser archive are available without a provider.
+
+## Deploy to Vercel
+
+Import the repository into Vercel with the repository root as the Root Directory and the **Other** framework preset. Leave the build and install commands at their defaults. The project serves `public/` and routes API requests to `api/index.py`. The demo works without a model provider.
+
+**Default sessions** work without environment variables. A visitor enters their own provider key. The page keeps it in memory in that tab and sends it to the server over HTTPS for model discovery and live hearings. Reloading the page or disconnecting clears the key. The case archive in browser storage excludes the key. The hosted handler ignores local AgentRouter environment credentials and accepts only public HTTPS provider URLs.
+
+**Optional persistent sessions** use an encrypted, HTTP-only cookie for up to 12 hours. To enable them, set `VERDICT_SESSION_SECRET` in the Vercel project settings and redeploy. Generate a random secret locally with this command.
+
+```sh
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Keep this value out of Git. Rotating it invalidates existing cookies. Visitors can reconnect through **Model settings**.
+
+Push changes to the connected GitHub branch. Check that `/api/status` returns JSON with `hosted` set to true, then open the TypeScript demo and submit evidence. The local `python3 server.py` workflow is independent of this function.
+
+For local tests of the hosted adapter, install `requirements.txt` in a virtual environment and run `python3 -B -m unittest discover -s tests -v`. The provider tests use simulated responses.
 
 ## How the live court works
 
@@ -59,5 +77,6 @@ A full hearing uses eight inference calls over four stages. Entering evidence re
 | `agentrouter.py` | Provider URLs and authentication, catalog discovery, pricing, role assignments and live inference |
 | `engine.py` | Local briefs, ballots and shared case validation |
 | `server.py` | Local HTTP server, static files and API endpoints |
+| `api/index.py` and `vercel.json` | Hosted API routing, browser sessions and provider settings |
 
 Refresh the browser after editing the frontend. Restart the server after editing Python. The bundled Inter font license is in `public/fonts/LICENSE-Inter.txt`.

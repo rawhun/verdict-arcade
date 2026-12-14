@@ -3,15 +3,17 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from http.client import HTTPSConnection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 from engine import BadCase, JURY, PHASES, SIDES
 
@@ -89,6 +91,7 @@ class Endpoint:
     auth_mode: str = "bearer"
     header_name: str = "x-api-key"
     protocol: str = "auto"
+    addresses: tuple = field(default=(), compare=False, repr=False)
 
     @property
     def is_agentrouter(self):
@@ -112,7 +115,7 @@ class Endpoint:
         raise ValueError("Unsupported model provider route.")
 
     def headers(self, key, anthropic=False):
-        headers = {"Accept": "application/json", "User-Agent": "Courtroom-Local/1.0"}
+        headers = {"Accept": "application/json", "User-Agent": "Verdict-Arcade/1.0"}
         if anthropic or self.protocol == "messages":
             headers["anthropic-version"] = "2023-06-01"
         if key and self.auth_mode == "bearer":
@@ -144,6 +147,29 @@ def entered_endpoint(body, current):
     return Endpoint(base, auth, header, protocol)
 
 
+class ResolvedHTTPSHandler(HTTPSHandler):
+    """Use checked IPs for the socket and the original hostname for HTTPS."""
+    def __init__(self, addresses):
+        super().__init__()
+        self.addresses = addresses
+
+    def connect(self, host, **kwargs):
+        connection = HTTPSConnection(host, **kwargs)
+        connection._create_connection = self.open_socket
+        return connection
+
+    def open_socket(self, target, timeout, source_address):
+        for address in self.addresses:
+            try:
+                return socket.create_connection((address, target[1]), timeout, source_address)
+            except OSError as error:
+                last_error = error
+        raise last_error
+
+    def https_open(self, req):
+        return self.do_open(self.connect, req)
+
+
 def request_api(gateway, path, key=None, payload=None, timeout=12, anthropic=False):
     headers = gateway.headers(key, anthropic)
     body = None
@@ -152,7 +178,9 @@ def request_api(gateway, path, key=None, payload=None, timeout=12, anthropic=Fal
         body = json.dumps(payload).encode("utf-8")
     request = Request(gateway.url(path), data=body, headers=headers)
     routes = [NoRedirect()]
-    if gateway.base_url.startswith("http://"):
+    if gateway.addresses:
+        routes.extend([ProxyHandler({}), ResolvedHTTPSHandler(gateway.addresses)])
+    elif gateway.base_url.startswith("http://"):
         # Loopback/LAN HTTP traffic must go directly to the configured endpoint.
         routes.append(ProxyHandler({}))
     try:
@@ -175,7 +203,7 @@ def request_api(gateway, path, key=None, payload=None, timeout=12, anthropic=Fal
             raise ProviderError("The provider’s request limit was reached. Wait a moment before retrying.", 503)
         raise ProviderError(f"The provider returned HTTP {code}. Check its API prefix, protocol and model access.")
     except (URLError, OSError, TimeoutError):
-        raise ProviderError("The local server could not reach the provider. Check its API URL and network connection.", 503)
+        raise ProviderError("The court could not reach the provider. Check its API URL and network connection.", 503)
     except (ValueError, UnicodeError, RecursionError):
         raise ProviderError("The provider returned an unreadable response. Check the API base URL and protocol.")
     if not isinstance(result, dict) or result.get("error"):
@@ -373,12 +401,15 @@ def panel_expectations(body):
 
 
 class Connection:
-    """API keys live only in the loopback server process."""
-    def __init__(self):
-        self.default = Endpoint(normalized_base(os.getenv("AGENTROUTER_BASE_URL", PUBLIC_GATEWAY)))
+    """The local server owns one connection. Hosted callers get one per request."""
+    def __init__(self, *, resolve_provider=None):
+        self.resolve_provider = resolve_provider
+        # Never offer a local operator's credentials to visitors on a deployment.
+        env = os.environ if resolve_provider is None else {}
+        self.default = Endpoint(normalized_base(env.get("AGENTROUTER_BASE_URL", PUBLIC_GATEWAY)))
         if not self.default.is_agentrouter:
             raise ValueError("Use agentrouter.org or co.agentrouter.org for AGENTROUTER_BASE_URL. Other providers can be connected in Model settings.")
-        raw_key = os.getenv("AGENTROUTER_API_KEY", "").strip()
+        raw_key = env.get("AGENTROUTER_API_KEY", "").strip()
         self.env_key = credential(raw_key, "bearer") if raw_key else ""
         self.lock = threading.Lock()
         self.reset()
@@ -457,6 +488,8 @@ class Connection:
             if not isinstance(manual, dict) or any(k not in ROLES or (v != "" and not valid_model_id(v)) for k, v in manual.items()):
                 raise BadCase("Select an eligible model for each court role.")
 
+        if self.resolve_provider:
+            gateway = replace(gateway, addresses=self.resolve_provider(gateway))
         models = discover(gateway, key)
         eligible = {m["id"] for m in models if m["free"] or allow}
         unavailable_selection = bool(for_hearing and expected and any(m and m not in eligible for m in manual.values()))

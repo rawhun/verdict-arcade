@@ -64,6 +64,9 @@
   let library = readLibrary();
   let current = library.cases.find(c => c.hearing.id === library.selected) || library.cases[0];
   let service = { mode: "offline", configured: false };
+  // Used only on stateless deployments without a cookie encryption secret.
+  // Never include this field in service, the case archive or browser storage.
+  let tabSession = null;
   let statusKnown = false;
   let soundOn = readLocal(SOUND_KEY) === "on";
   let audioContext;
@@ -92,28 +95,54 @@
   }
 
   async function fetchResponse(path, { method = "GET", body, signal, accept = "application/json" } = {}) {
+    if (tabSession && path === "/api/status") {
+      method = "POST";
+      body = { tabSession };
+    } else if (tabSession && method === "POST" && body?.expectedProviderId === tabSession.providerId) {
+      body = { ...body, tabSession };
+    }
     let response;
     try {
       response = await fetch(path, {
-        method, headers: { Accept: accept, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        method, mode: "same-origin", redirect: "error",
+        headers: { Accept: accept, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body), signal, cache: "no-store",
       });
     } catch (error) {
       if (error.name === "AbortError") throw error;
-      throw new Error("Could not reach the local courtroom. Check that the server is running and try again.");
+      throw new Error("Could not reach the courtroom. Check your connection and try again.");
     }
     return response;
   }
 
   async function readJSON(response) {
     let data;
-    try { data = await response.json(); } catch { throw new Error("The courtroom returned an unreadable response. Please retry."); }
-    if (!response.ok) throw new Error(data.error || "The courtroom could not complete this request.");
+    try { data = await response.json(); } catch (error) {
+      if (error.name === "AbortError") throw error;
+      if (response.status === 504) throw new Error("The courtroom timed out. Please retry or choose a faster model.");
+      if (response.status === 404) throw new Error("The courtroom API is missing. Check that the site and its API were deployed together.");
+      throw new Error("The courtroom returned an unreadable response (HTTP " + response.status + "). Please retry.");
+    }
+    if (!response.ok) {
+      const detail = data && typeof data === "object" ? data.error : null;
+      const message = typeof detail === "string" ? detail
+        : typeof detail?.message === "string" ? detail.message : "";
+      throw new Error(message || "The courtroom could not complete this request.");
+    }
     return data;
   }
 
   async function request(path, options) {
-    return readJSON(await fetchResponse(path, options));
+    const result = await readJSON(await fetchResponse(path, options));
+    if (path === "/api/connection" && !options?.signal?.aborted) {
+      if (result.sessionMode === "tab" && result.configured) {
+        const { providerId, baseUrl, authMode, headerName, protocol, allowCredits, overrides } = result;
+        const key = authMode === "ip" ? "" : options.body?.key || tabSession?.key;
+        tabSession = { version: 1, providerId, baseUrl, authMode, headerName, protocol,
+          allowCredits, assignments: overrides, key };
+      } else tabSession = null;
+    }
+    return result;
   }
 
   async function readTranscript(response, onEvent) {
@@ -201,7 +230,7 @@
   function serviceLabel() {
     if (!statusKnown) return "Connecting…";
     if (service.configured) return service.ready ? providerLabel(service) + " ready" : "Model setup needed";
-    return "Local demo";
+    return service.hosted === true ? "Demo mode" : "Local demo";
   }
 
   function renderService() {
@@ -285,7 +314,7 @@
       const side = statement.side === "defense" ? "a" : "b";
       field(side + "-title", statement.title);
       field(side + "-text", statement.text);
-      field(side + "-model", statement.model || "Local demo");
+      field(side + "-model", statement.model || "Demo");
       renderCredit($('[data-field="' + side + '-text"]')?.closest("article"), statement.model);
     }
     for (const element of $$("[data-round]")) {
@@ -495,7 +524,7 @@
   }
 
   function providerLabel(record) {
-    if (!record || record.mode === "offline") return "Local demo";
+    if (!record || record.mode === "offline") return "Demo";
     if (typeof record.provider?.name === "string") return record.provider.name;
     if (typeof record.providerName === "string") return record.providerName;
     if (record.mode === "agentrouter") return "AgentRouter";
@@ -556,7 +585,7 @@
     }
     const redraw = message => { rememberDraft(); showCourt(flow, message); };
     const roster = demo ? null : courtModels(view, state, redraw, !filing);
-    if (filing) form.append(node("p", "field-hint", demo ? "This demo uses prepared reasoning patterns on your computer."
+    if (filing) form.append(node("p", "field-hint", demo ? "The courtroom server uses prepared arguments for this demo. No model provider receives your question."
       : providerLabel(state) + " will receive your question and any evidence you submit."));
     const transcript = transcriptView();
     const actions = node("div", "dialog-actions");
@@ -651,7 +680,9 @@
       hint: "Add a constraint, fact, or objection for the advocates and jury to consider.",
     });
     const connectedAtEntry = service.providerId;
-    if (hearing.mode !== "offline") {
+    if (hearing.mode === "offline") {
+      form.append(node("p", "field-hint", "The courtroom server processes your demo evidence without contacting a model provider."));
+    } else {
       const destination = hearing.provider?.baseUrl || (service.mode === hearing.mode && (service.baseUrl || service.gateway));
       if (destination) form.append(node("p", "field-hint", "Submitting sends this case and its evidence to " + destination + "."));
     }
@@ -812,13 +843,22 @@
       status.hidden = true;
       const error = formMessage();
       showError(error, problem);
-      body.append(error, button("Retry connection", "button-secondary", () => openSetup(flow)));
+      const recovery = node("form", "dialog-form");
+      recovery.append(error, button("Retry connection", "button-secondary", () => openSetup(flow)));
+      if (service.source === "session" || !statusKnown) {
+        recovery.append(button("Disconnect provider", "text-button", () => {
+          updateConnection({ form: recovery, error, busy: status, version, signal },
+            { method: "DELETE", progress: "Disconnecting the provider…" },
+            () => showConnection(flow, "Provider disconnected."));
+        }));
+      }
+      body.append(recovery);
     }
   }
 
   function setupForm(flow, step, title, notice = "") {
     const filing = flow.kind === "case";
-    const header = filing ? step ? "New case · Step " + step + " of 2" : "Local demo" : "Model settings";
+    const header = filing ? step ? "New case · Step " + step + " of 2" : "Demo" : "Model settings";
     const { body, signal, version } = modal(header, title);
     if (filing && step) wizardSteps(body, step);
     const form = node("form", "dialog-form");
@@ -873,7 +913,10 @@
   function providerGuide(guide, base, auth) {
     guide.replaceChildren(node("summary", "field-label", auth === "ip" ? "Configure your IP allowlist" : "Where to get a key"));
     if (auth === "ip") {
-      guide.append(node("p", "field-hint", "Add this server’s outbound IP to the provider’s allowlist. This option sends no credential header. If the endpoint also requires a token, choose bearer token or API key header and keep the IP allowlisted."));
+      const instructions = service.hosted === true
+        ? "Ask the site owner for this Vercel deployment’s static outbound IP addresses. Your device’s IP does not apply."
+        : "Add this server’s outbound IP to the provider’s allowlist.";
+      guide.append(node("p", "field-hint", instructions + " If the endpoint also requires a key, keep the IP allowlisted and choose a key-based option."));
       return;
     }
     let host = "";
@@ -896,11 +939,13 @@
   function showConnection(flow, notice = "") {
     const view = setupForm(flow, 1, "Connect a provider", notice);
     const { form, error, busy } = view;
+    const hosted = service.hosted === true;
     const initialBase = service.configured ? (service.baseUrl || service.gateway || "") : "";
     const initialAuth = service.authMode || "bearer";
     const initialHeader = service.headerName || "x-api-key";
     const base = formField(form, { label: "API base URL", id: "provider-base-url", type: "url", value: initialBase,
-      hint: "Use the API prefix that serves the provider’s model catalog and text-generation endpoints." });
+      hint: hosted ? "Use a public HTTPS API prefix such as https://api.example.com/v1. Local servers are unavailable here."
+        : "Use the API prefix that serves the provider’s model catalog and text-generation endpoints." });
     base.placeholder = "https://api.example.com/v1"; base.required = true; base.spellcheck = false; base.autocomplete = "off";
     const presets = node("div", "provider-preset-line");
     presets.append(node("span", "", "Quick setup"));
@@ -911,7 +956,9 @@
     const header = formField(form, { label: "Key header name", id: "provider-header-name", max: 128, value: initialHeader });
     header.spellcheck = false; header.autocomplete = "off";
     const key = formField(form, { label: "API key", id: "provider-api-key", type: "password",
-      hint: "Credentials stay in memory on your local server." });
+      hint: !hosted ? "Your local server keeps the key in memory for this session."
+        : service.sessionMode === "tab" ? "This tab keeps the key in memory and sends it through the courtroom server to your provider. Reloading clears it."
+          : "The courtroom server sends the key to your provider and stores it in an encrypted browser cookie for up to 12 hours." });
     key.autocomplete = "off"; key.spellcheck = false;
     const guide = node("details", "key-guide"); form.append(guide);
     const advanced = node("details", "provider-advanced record-details");
@@ -935,7 +982,8 @@
       key.closest(".form-field").hidden = !needsKey; key.disabled = !needsKey; key.required = needsKey && !canReuse;
       key.placeholder = canReuse ? "Leave blank to use the connected key" : "Paste your provider key";
       authHint.textContent = auth.value === "ip"
-        ? "The provider must already allow this server’s outbound IP. No credential header is sent."
+        ? hosted ? "Your provider must allow this Vercel deployment’s outbound IP addresses. No credential header is sent."
+          : "The provider must already allow this server’s outbound IP. No credential header is sent."
         : auth.value === "static" ? "Sends the key in the named header. Provider-side IP allowlists may also apply."
           : "Sends the token in the Authorization header. Provider-side IP allowlists may also apply.";
       providerGuide(guide, base.value, auth.value);
@@ -963,7 +1011,7 @@
     }
     const actions = node("div", "dialog-actions");
     actions.append(button("Cancel", "button-secondary", closeDialog), submit); form.append(error, busy, actions);
-    if (flow.kind === "case") form.append(button("File a local demo case instead", "wizard-demo text-button", () => {
+    if (flow.kind === "case") form.append(button("File a demo case instead", "wizard-demo text-button", () => {
       rememberPrompt(); showCourt(flow, "", true);
     }));
     if (service.source === "session") form.append(button("Disconnect provider", "text-button", () => {
@@ -976,7 +1024,11 @@
       rememberPrompt();
       const canReuse = fieldsChanged();
       const address = canonicalBase(base.value.trim());
-      if (!address) { showError(error, "Enter a complete HTTP or HTTPS API base URL without embedded credentials, a query or a fragment."); base.focus(); return; }
+      if (!address || (hosted && !address.startsWith("https://"))) {
+        showError(error, hosted ? "Enter a public HTTPS API base URL without credentials, a query or a fragment."
+          : "Enter a complete HTTP or HTTPS API base URL without embedded credentials, a query or a fragment.");
+        base.focus(); return;
+      }
       const config = { baseUrl: base.value.trim(), authMode: auth.value, protocol: protocol.value };
       if (auth.value === "static") {
         const name = header.value.trim();
